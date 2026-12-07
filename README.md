@@ -1,140 +1,58 @@
-# harness-bridge
+# moon-bot
 
-**一个极简、零依赖的 coding agent harness 抽象层。**
-不同的 agent（Pi、Claude Code、Codex……）用同一套会话 API、同一套事件词汇、同一套推算出来的状态。
+**一个 iOS App，统一管理你所有设备上的 Kimi Code Agents。**
 
-> A tiny, zero-dependency abstraction layer for coding-agent harnesses: one session API, one event vocabulary, derived states. First real adapter: [Pi](https://github.com/earendil-works/pi) over `pi --mode rpc`.
+每台机器运行官方的 Kimi Code（通过本地 KAP 服务），使用的就是你自己的 Kimi Code 订阅。moon-bot 提供单一入口，用来创建自定义 agent、分配设备和目录、设置职责与三层权限、查看实时状态，以及在手机上批准有风险的操作。
 
-```
-输入  4 个指令      open · send(now|next) · interrupt · close
-输出  11 种核心事件 + 8 种可选扩展
-状态  会话 5 种 · 一轮结局 4 种 · 错误 7 类 · 工具调用 4 态
-界面  5 种显示状态（offline / idle / thinking / working / error）+ 每轮一条总结
-```
+> A single iOS entry point to manage all your devices and custom Kimi Code agents via local KAP servers and a self-hosted Hub.
 
-设计参考了 [botiverse/oar](https://github.com/botiverse/oar) 和 [Raft](https://github.com/botiverse/raft-source)：OAR 有 34 种事件的完整契约，Raft 把它压缩成 5 种状态给界面用。本项目取两者的交集，尽量做得简单。完整规格见 [docs/spec.md](docs/spec.md)。
+> **当前状态：设计阶段**。本仓库由 `harness-bridge` 更名重构而来（原多 harness 原型保留在标签 [`harness-bridge-v0.1`](https://github.com/qkunio/moon-bot/tree/harness-bridge-v0.1)）。现已完成全套架构与协议设计文档，即将按 [路线图](docs/design/09-roadmap.md) 从 M0 开始实现。
 
-## 为什么需要它
+## 架构总览
 
-每个 harness 的协议都不一样：
-
-| | 原生输出 | 翻译之后 |
-|---|---|---|
-| Pi | `{"type":"tool_execution_start","toolName":"bash",...}` | `tool.started kind=run_command` |
-| Claude Code | `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}` | `tool.started kind=run_command` |
-| Codex | `{"method":"item/started","item":{"type":"commandExecution"}}` | `tool.started kind=run_command` |
-
-上层，比如多 agent 调度器或仪表盘，只需要和翻译之后的这一层打交道。
-
-## 快速开始
-
-需要 Node.js ≥ 22.18（直接运行 `.ts` 文件，无需构建）。
-
-```bash
-git clone https://github.com/qkunio/harness-bridge && cd harness-bridge
-npm install          # 只装 typescript 和 @types/node（开发依赖），运行时零依赖
-npm test             # 31 个测试；装了 pi 才会跑 live 测试，否则跳过
-node examples/snake.ts      # 贪吃蛇示例：脚本化 mock agent
-node examples/parallel.ts   # 三个 agent 并行 + 实时状态面板
+```mermaid
+flowchart LR
+  iOS["📱 iOS App<br/>唯一入口"] <-->|HTTPS + WSS<br/>APNs 推送| Hub["🧭 Hub（自托管）<br/>设备 · Agent · 权限 · 路由 · 历史"]
+  Hub <-->|设备主动外连 WSS| N1["💻 Node @ 设备 A"]
+  Hub <-->|设备主动外连 WSS| N2["🖥 Node @ 设备 B"]
+  N1 <-->|127.0.0.1| K1["kimi web（KAP）<br/>N 个会话"]
+  N2 <-->|127.0.0.1| K2["kimi web（KAP）<br/>N 个会话"]
 ```
 
-使用真实的 Pi（需要先在 Pi 里登录任意一个 provider）：
+- **Kimi 专属**：直接使用 Kimi Code 2.7+ 的 KAP 协议（`kimi web --json`），充分利用原生 git worktree 隔离、steer 插话、`:wait`、授权交互、子 agent 与后台任务。
+- **凭证不出设备**：每台设备各自运行 `kimi login`，OAuth / API key 与 KAP token 只留在本机；Node 主动建立出站 WebSocket 连接 Hub，无需暴露本地端口。
+- **三层权限与最终否决**：Owner 层（App 账号）→ Agent 层（自动批准 / 拒绝 / 询问策略）→ 设备层（本地 `node.toml` 白名单，Hub 无法绕过）。
+- **单一入口的个人 Agent 体验**：自定义 agent 名字、职责、可用设备与目录、模型、权限档位；所有任务都归拢到 6 种显示状态（`offline` / `idle` / `thinking` / `working` / `waiting` / `error`）与每轮一条总结。
 
-```bash
-npm i -g @earendil-works/pi-coding-agent
-node examples/snake.ts --harness pi --model anthropic/claude-sonnet-4-5
-```
+## 设计文档
 
-## 用法
+完整设计在 [`docs/design/`](docs/design/README.md)：
 
-```ts
-import { createPiAdapter, run, statusLine, summaryLine } from "harness-bridge";
-
-const pi = createPiAdapter();                       // 换成 createMockAdapter() 也是同一套 API
-const session = await pi.open({ cwd: "./snake", model: "anthropic/claude-sonnet-4-5" });
-
-session.on((e) => {
-  if (e.type === "tool.started") console.log(e.kind, e.detail);   // run_command "npm test"
-  console.log(statusLine(session.view()));                         // 🔧 working · Running: npm test
-});
-
-const { outcome, text } = await run(session, "做一个贪吃蛇，写完跑一下检查");
-// outcome: { kind: "completed" }   text: 最后一句回复
-
-await session.send("顺便加个计分板", "now");    // 正在干活：插话；空闲：开新的一轮
-await session.send("然后写 README", "next");     // 排队：这一轮结束后自动开始
-await session.interrupt();                       // 打断当前这一轮
-
-console.log(summaryLine(session.view().summaries.at(-1)!));
-// ✅ completed · 48s · 3 run_command, 3 edit_file · "完成了！"
-await session.close();
-```
-
-### 事件（11 种核心）
-
-| 事件 | 含义 |
+| 文档 | 内容 |
 |---|---|
-| `session.started` / `session.ended` | 会话开始 / 结束（closed 或 crashed） |
-| `turn.started` / `turn.ended` | 一轮开始 / 结束（completed、interrupted、failed、unknown） |
-| `reasoning` | 思考 |
-| `message` | 回复文字（增量） |
-| `tool.started` / `tool.ended` | 工具调用：原名 `name` + 归一类别 `kind`（8 种）+ 结果、退出码、耗时 |
-| `usage` | 会话累计 token、上下文占用 |
-| `error` | 错误，分为 7 类：auth、rate_limit、overloaded、input_too_large、model、crashed、unknown |
-| `other` | 翻译不了的原生记录（原文保留在 `native`） |
+| [01-product.md](docs/design/01-product.md) | 产品定位、核心场景、原则与 v1 边界 |
+| [02-architecture.md](docs/design/02-architecture.md) | 组件划分、出站连通、技术选型与目标 monorepo 结构 |
+| [03-domain-model.md](docs/design/03-domain-model.md) | Device / Workspace / Agent / Task / Interaction 与状态机 |
+| [04-permissions.md](docs/design/04-permissions.md) | 三层权限模型、设备本地配置、判定流程、审计与紧急停止 |
+| [05-protocols.md](docs/design/05-protocols.md) | Hub ↔ Node 与 App ↔ Hub 协议（REST / WSS / APNs / 断线续传） |
+| [06-kap-integration.md](docs/design/06-kap-integration.md) | Kimi Code 2.9.0 KAP 集成细节与事件映射 |
+| [07-security.md](docs/design/07-security.md) | 配对流程、凭证隔离、威胁模型与合规说明 |
+| [08-ios-app.md](docs/design/08-ios-app.md) | iOS App（SwiftUI）4 个 Tab、交互、推送与本地状态 |
+| [09-roadmap.md](docs/design/09-roadmap.md) | M0–M4 路线图、现有代码迁移方案与待验证项 |
+| [core-events.md](docs/design/core-events.md) | 统一事件层规格（将迁入 `packages/core`） |
 
-可选扩展：`tool.progress`、`compaction.*`、`retry`、`subagent.*`、`permission.requested`、`config.changed`。
+## 仓库现状（M0 重构前）
 
-### 状态全部由事件推算
+在进入 M0 代码重构之前，`src/` 保留了继承自 `harness-bridge-v0.1` 的统一事件层、状态 fold 和 mock 适配器，仍可直接运行测试：
 
-```ts
-session.state();   // "starting" | "idle" | "busy" | "closed" | "dead"
-session.view();    // { status, detail, turn, tools, summaries, usage, lastError, model, ... }
-foldEvents(events) // 纯函数：同一串事件，在哪儿 fold 都得到同样的视图（可回放）
+```bash
+npm install
+npm run typecheck
+npm run test:unit
+node examples/parallel.ts
 ```
 
-## 适配器
-
-| Harness | 状态 | 接入方式 |
-|---|---|---|
-| **mock** | ✅ | 进程内脚本化 agent，用来开发和测试上层 |
-| **pi** | ✅ live 测试通过（Pi 1.8.0） | `pi --mode rpc`，JSONL over stdio |
-| claude | 计划中 | `claude -p --input-format stream-json --output-format stream-json` |
-| codex | 计划中 | `codex app-server`（JSON-RPC） |
-| agy | 计划中 | `agy acp`（ACP） |
-
-Pi 适配器的要点：
-- 一轮等于 `agent_start … agent_settled`。`agent_settled` 是 Pi 自己发出的"不会再自动继续"的信号。
-- 忙的时候 `send(now)` 走原生的 `steer`；`send(next)` 由适配器暂存，等这一轮结束后作为新的一轮发出，所以每个输入都对应独立的一轮和独立的总结。
-- 一轮结束时调用一次 `get_session_stats` 拿上下文占用，拿不到就不填，不会去估算。
-- 命令退出码非 0 时，Pi 会标成 `isError`。这里统一记为 `ok=true`，同时带上 `exitCode`：命令确实执行完了，退出码只是它的结果。
-
-### 写一个新的适配器
-
-继承 `BaseSession`，实现 `send`、`interrupt`、`close`，再用 `this.emit(...)` 发出统一事件，序号、监听器、视图和 `waitForIdle` 都由基类处理。可以参考 [`src/adapters/mock.ts`](src/adapters/mock.ts)（约 200 行）和 [`src/adapters/pi.ts`](src/adapters/pi.ts)。
-
-## 测试
-
-```
-test/unit/   classify · jsonl · state(fold) · mock · pi-projection（回放一段真实录制的 Pi RPC 记录）
-test/live/   真实的 pi 二进制 + 本地假的 OpenAI 兼容服务（test/fixtures/fake-openai.ts）
-             不需要 API key，也不需要外网：工具调用、失败分类、打断、排队、续接、拒绝选项
-```
-
-重新录制 Pi 的原始记录：`node scripts/probe-pi.ts > test/fixtures/pi-tool-round.jsonl`
-
-## 目录结构
-
-```
-src/types.ts            抽象层本身（类型即规格）
-src/state.ts            fold：事件 → SessionView / TurnSummary / 状态行
-src/session-base.ts     适配器基类 + run() 辅助函数
-src/classify.ts         工具名 → 8 类，错误信息 → 7 类
-src/jsonl.ts            严格的 JSONL 分行（只认 LF）
-src/adapters/mock.ts    脚本化 mock
-src/adapters/pi.ts      Pi RPC 会话
-src/adapters/pi-projection.ts  Pi 记录 → 事件（纯函数）
-```
+M0 阶段会将 `src/` 中的核心事件与状态层拆为 `packages/core`，删除 Pi 适配器，并新增 `packages/kap`。
 
 ## License
 

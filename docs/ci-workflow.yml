@@ -1,3 +1,4 @@
+# 启用 CI：复制到 .github/workflows/ci.yml（推送需要 gh token 带 workflow 权限：gh auth refresh -s workflow）
 name: ci
 
 on:

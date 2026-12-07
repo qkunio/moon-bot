@@ -1,4 +1,6 @@
-# 抽象层规格 v0.1
+# 统一事件层规格（core-events）
+
+> 继承自 harness-bridge v0.1（标签 `harness-bridge-v0.1`）。在 moon-bot 中作为 `packages/core`，KAP 的映射见 [06-kap-integration.md](06-kap-integration.md)，moon-bot 扩展事件见 [05-protocols.md](05-protocols.md)。
 
 本文是 `src/types.ts` 的说明，代码与本文冲突时以代码为准。
 
