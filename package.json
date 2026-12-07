@@ -1,0 +1,38 @@
+{
+  "name": "harness-bridge",
+  "version": "0.1.0",
+  "description": "A tiny, zero-dependency abstraction layer for coding-agent harnesses (Pi, Claude Code, Codex, ...): one session API, one event vocabulary, derived states.",
+  "type": "module",
+  "license": "MIT",
+  "author": "qkunio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qkunio/harness-bridge.git"
+  },
+  "keywords": ["agent", "coding-agent", "harness", "pi", "claude-code", "codex", "abstraction", "multi-agent"],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "src", "docs", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "test:unit": "node --test \"test/unit/*.test.ts\"",
+    "example:snake": "node examples/snake.ts",
+    "example:parallel": "node examples/parallel.ts",
+    "probe:pi": "node scripts/probe-pi.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.9.0"
+  }
+}
